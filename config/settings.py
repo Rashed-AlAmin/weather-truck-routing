@@ -16,12 +16,17 @@ ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").sp
 
 INSTALLED_APPS = ["planner"]
 
+# There is no CSRF check: the app has no logins or cookies, so a request from
+# another site could not do anything in the name of a visitor.
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.gzip.GZipMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.common.CommonMiddleware",
 ]
+
+# The browser sends us the weather. New York to Los Angeles needs about 0.4 MB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
 
 # WhiteNoise serves the built React app, so one server is enough.
 WHITENOISE_ROOT = BASE_DIR / "frontend" / "dist"

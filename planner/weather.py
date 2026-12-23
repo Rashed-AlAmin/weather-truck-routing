@@ -1,36 +1,15 @@
-"""Get hourly weather from the free Open-Meteo API."""
+"""Prepare the question for Open-Meteo and read its answer.
+
+The browser sends the question to Open-Meteo, not this server. The free limit
+counts per internet address, and a free host shares its address with other apps.
+"""
 
 from datetime import UTC, datetime, time, timedelta
-from hashlib import sha256
-from zoneinfo import ZoneInfo
-
-import requests
-from django.core.cache import cache
 
 from .errors import ServiceError, TripError
 
-FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-HEADERS = {"User-Agent": "weather-route-app"}
 FORECAST_DAYS = 16  # today and the next 15 days
-CACHE_SECONDS = 30 * 60
-TIMEOUT = (3, 30)  # seconds to connect, seconds to answer
-
-
-def get_time_zone(place):
-    """Return the time zone of a place, for example America/Denver."""
-    cache_key = f"zone:{place['latitude']},{place['longitude']}"
-    name = cache.get(cache_key)
-
-    if name is None:
-        data = {
-            "latitude": place["latitude"],
-            "longitude": place["longitude"],
-            "timezone": "auto",
-        }
-        name = call_open_meteo(data)["timezone"]
-        cache.set(cache_key, name)
-
-    return ZoneInfo(name)
+WEATHER_FIELDS = ["wind_speed_10m", "rain", "showers", "snowfall"]
 
 
 def check_forecast_reaches(last_moment):
@@ -45,45 +24,52 @@ def check_forecast_reaches(last_moment):
         )
 
 
-def get_weather(places, first_hour, hours):
-    """Return the weather of every place for each hour, starting at first_hour."""
-    data = {
+def make_weather_request(places, first_hour, hours):
+    """Return what the browser must send to Open-Meteo.
+
+    We ask for one extra hour, because read_hours needs the row after each hour.
+    """
+    last_hour = first_hour + timedelta(hours=hours)
+    return {
         "latitude": ",".join(f"{place['latitude']:.4f}" for place in places),
         "longitude": ",".join(f"{place['longitude']:.4f}" for place in places),
-        "hourly": "wind_speed_10m,rain,showers,snowfall",
+        "hourly": ",".join(WEATHER_FIELDS),
         "wind_speed_unit": "mph",
         "precipitation_unit": "inch",  # this also changes snowfall from cm to inches
         "timezone": "GMT",
         "start_hour": f"{first_hour:%Y-%m-%dT%H:%M}",
-        "end_hour": f"{first_hour + timedelta(hours=hours):%Y-%m-%dT%H:%M}",
+        "end_hour": f"{last_hour:%Y-%m-%dT%H:%M}",
     }
-    cache_key = "weather:" + sha256(str(data).encode()).hexdigest()
-    weather = cache.get(cache_key)
 
-    if weather is None:
-        answers = call_open_meteo(data)
-        if len(places) == 1:
-            answers = [answers]
-        weather = [read_hours(answer["hourly"]) for answer in answers]
-        cache.set(cache_key, weather, CACHE_SECONDS)
 
+def read_weather(answers, place_count, hours):
+    """Check the weather the browser sent, then return the hours of every place."""
+    if not isinstance(answers, list) or len(answers) != place_count:
+        raise TripError("The weather does not match the checkpoints. Please try again.")
+
+    weather = []
+    for hourly in answers:
+        check_hourly(hourly, row_count=hours + 1)
+        weather.append(read_hours(hourly))
     return weather
 
 
-def call_open_meteo(data):
-    """Send the places in the request body, because a long URL is refused."""
-    try:
-        response = requests.post(FORECAST_URL, data=data, headers=HEADERS, timeout=TIMEOUT)
-        answer = response.json()
-    except requests.RequestException as error:
-        message = "The weather service is not available. Please try again."
-        raise ServiceError(message) from error
+def check_hourly(hourly, row_count):
+    """Every field must be a list with one sensible number for each hour."""
+    problem = TripError("The weather data is not complete. Please try again.")
 
-    if response.status_code == 429:
-        raise ServiceError("The free weather limit is reached. Please try again later.")
-    if response.status_code != 200:
-        raise ServiceError("The weather service could not answer this request.")
-    return answer
+    if not isinstance(hourly, dict):
+        raise problem
+    for field in WEATHER_FIELDS:
+        values = hourly.get(field)
+        if not isinstance(values, list) or len(values) != row_count:
+            raise problem
+        for value in values:
+            if value is None:
+                raise ServiceError("The weather forecast has a gap on this trip.")
+            # "Not a number" and infinity also fail the 0 to 1000 check.
+            if type(value) not in [int, float] or not 0 <= value <= 1000:
+                raise problem
 
 
 def read_hours(hourly):
@@ -92,11 +78,8 @@ def read_hours(hourly):
     Open-Meteo gives wind at the start of the hour, but the rain and snow marked
     "15:00" fell between 14:00 and 15:00. So for 14:00 we read the next row.
     """
-    if any(value is None for values in hourly.values() for value in values):
-        raise ServiceError("The weather forecast has a gap on this trip.")
-
     hours = []
-    for index in range(len(hourly["time"]) - 1):
+    for index in range(len(hourly["rain"]) - 1):
         rain = hourly["rain"][index + 1] + hourly["showers"][index + 1]
         hours.append(
             {

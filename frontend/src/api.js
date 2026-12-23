@@ -1,6 +1,30 @@
-// Ask our Django server to plan the trip.
-export async function planTrip(form) {
-  const response = await fetch("/api/plan/?" + new URLSearchParams(form));
+import { fetchWeather } from "./weather.js";
+
+// Plan the trip in three requests. onStep tells the page what we are doing.
+export async function planTrip(form, onStep) {
+  const query = "?" + new URLSearchParams(form);
+
+  onStep("Finding routes...");
+  const { weather_request } = await askServer("/api/routes/" + query);
+
+  onStep("Checking the weather...");
+  const weather = await fetchWeather(weather_request);
+
+  return askServer("/api/plan/" + query, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ weather_request, weather }),
+  });
+}
+
+// Ask our Django server.
+async function askServer(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error("The server could not be reached. Please try again.");
+  }
 
   // If the server itself fails, the answer is not JSON.
   const answer = await response.json().catch(() => null);

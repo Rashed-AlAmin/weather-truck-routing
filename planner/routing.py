@@ -13,6 +13,9 @@ from .map_requests import get_json
 ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 METERS_PER_MILE = 1609.344
 
+ONE_HOUR = 60 * 60
+FIVE_MINUTES = 5 * 60
+
 ROUTES_WANTED = 3
 GOOD_TIME_RATIO = 1.5  # a good option is at most 50% slower than the fastest
 LONGEST_TIME_RATIO = 2  # more than twice the time is never offered
@@ -32,8 +35,9 @@ def get_routes(start, finish):
 
     if routes is None:
         routes = find_routes(start, finish)
-        if len(routes) == ROUTES_WANTED:
-            cache.set(cache_key, routes)
+        # Fewer routes can mean a short problem at OSRM, so try again soon.
+        complete = len(routes) == ROUTES_WANTED
+        cache.set(cache_key, routes, ONE_HOUR if complete else FIVE_MINUTES)
 
     return routes
 

@@ -1,12 +1,13 @@
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from .checkpoints import make_checkpoints
-from .errors import ServiceError, TripError
+from .errors import TripError
 from .geocoding import find_place
 from .recommend import explain, rank_routes, summarize_risk
 from .risk import (
@@ -22,8 +23,20 @@ from .risk import (
     rate_weather,
     wind_level,
 )
-from .routing import METERS_PER_MILE, cut_out_and_back, find_routes, read_route
-from .weather import check_forecast_reaches, get_weather, read_hours
+from .routing import (
+    METERS_PER_MILE,
+    cut_out_and_back,
+    find_routes,
+    get_routes,
+    read_route,
+)
+from .time_zone import get_time_zone
+from .weather import (
+    WEATHER_FIELDS,
+    check_forecast_reaches,
+    make_weather_request,
+    read_hours,
+)
 
 LIGHT_LOAD = 10_000
 
@@ -177,52 +190,18 @@ class PlaceTests(SimpleTestCase):
             self.find("ca")
 
 
-class WeatherRequestTests(SimpleTestCase):
-    """The request to Open-Meteo, with the answer replaced by a fake."""
+    def test_time_zone(self):
+        denver = {"latitude": 39.74, "longitude": -104.98}
+        phoenix = {"latitude": 33.45, "longitude": -112.07}
 
-    first_hour = datetime(2030, 1, 10, 15, tzinfo=UTC)
-    places = [
-        {"latitude": 40, "longitude": -100},
-        {"latitude": 41, "longitude": -101},
-    ]
-
-    def ask(self, status_code):
-        hourly = {
-            "time": ["15:00", "16:00", "17:00"],
-            "wind_speed_10m": [10, 20, 30],
-            "rain": [0, 0, 0],
-            "showers": [0, 0, 0],
-            "snowfall": [0, 0, 0],
-        }
-        answer = Mock(status_code=status_code)
-        answer.json.return_value = [{"hourly": hourly}, {"hourly": hourly}]
-        cache.clear()
-        with patch("planner.weather.requests.post", return_value=answer) as post:
-            weather = get_weather(self.places, self.first_hour, hours=2)
-        return weather, post.call_args.kwargs["data"]
-
-    def test_places_units_and_hours_are_sent(self):
-        weather, sent = self.ask(status_code=200)
-
-        self.assertEqual(sent["latitude"], "40.0000,41.0000")
-        self.assertEqual(sent["longitude"], "-100.0000,-101.0000")
-        self.assertEqual(sent["wind_speed_unit"], "mph")
-        self.assertEqual(sent["precipitation_unit"], "inch")
-        self.assertEqual(sent["timezone"], "GMT")
-        self.assertEqual(sent["start_hour"], "2030-01-10T15:00")
-        self.assertEqual(sent["end_hour"], "2030-01-10T17:00")
-        self.assertEqual([hour["wind"] for hour in weather[1]], [10, 20])
-
-    def test_used_up_limit_is_a_clear_error(self):
-        with self.assertRaisesMessage(ServiceError, "limit is reached"):
-            self.ask(status_code=429)
+        self.assertEqual(str(get_time_zone(denver)), "America/Denver")
+        self.assertEqual(str(get_time_zone(phoenix)), "America/Phoenix")
 
 
 class WeatherTests(SimpleTestCase):
     def test_rain_and_snow_are_read_from_the_end_of_the_hour(self):
         hours = read_hours(
             {
-                "time": ["14:00", "15:00"],
                 "wind_speed_10m": [10, 99],
                 "rain": [9, 0.1],
                 "showers": [9, 0.2],
@@ -231,6 +210,27 @@ class WeatherTests(SimpleTestCase):
         )
 
         self.assertEqual(hours, [{"wind": 10, "rain": 0.3, "snow": 0.5}])
+
+    def test_request_has_the_places_units_and_hours(self):
+        places = [
+            {"latitude": 40, "longitude": -100},
+            {"latitude": 41, "longitude": -101},
+        ]
+        first_hour = datetime(2030, 1, 10, 15, tzinfo=UTC)
+
+        self.assertEqual(
+            make_weather_request(places, first_hour, hours=2),
+            {
+                "latitude": "40.0000,41.0000",
+                "longitude": "-100.0000,-101.0000",
+                "hourly": "wind_speed_10m,rain,showers,snowfall",
+                "wind_speed_unit": "mph",
+                "precipitation_unit": "inch",
+                "timezone": "GMT",
+                "start_hour": "2030-01-10T15:00",
+                "end_hour": "2030-01-10T17:00",
+            },
+        )
 
     def test_trip_after_the_end_of_the_forecast_is_an_error(self):
         now = datetime.now(UTC)
@@ -275,6 +275,15 @@ class RoutingTests(SimpleTestCase):
         no_road = [TripError("no road")] * 6
 
         self.assertEqual(self.find([fast, second], *no_road), [fast, second])
+
+    def test_two_routes_are_remembered_too(self):
+        cache.clear()
+        two_routes = [straight_route(69), straight_route(69, longitude=-101)]
+        with patch("planner.routing.find_routes", return_value=two_routes) as find:
+            get_routes(self.start, self.finish)
+            get_routes(self.start, self.finish)
+
+        self.assertEqual(find.call_count, 1)
 
     def test_out_and_back_to_the_side_point_is_cut(self):
         road = [(35, -100, 0, 0), (35.1, -100, 7, 0.1)]
@@ -374,59 +383,131 @@ class RecommendationTests(SimpleTestCase):
         self.assertEqual(summary["average_risk"], 0.8)  # (30 * 0 + 10 * 3) / 40
 
 
+def make_hourly(wind=5):
+    """Hours 0 to 49 of one place, as Open-Meteo sends them."""
+    hourly = {field: [0] * 50 for field in WEATHER_FIELDS}
+    hourly["wind_speed_10m"] = [wind] * 50
+    return hourly
+
+
 class PlanApiTests(SimpleTestCase):
-    """The whole API, with places, routes and weather replaced by fakes."""
+    """Both steps of the API, with the places and the routes replaced by fakes."""
 
     zone = ZoneInfo("America/Denver")
+    place = {"name": "Denver", "latitude": 39.74, "longitude": -104.98}
 
     def setUp(self):
         cache.clear()
-        places = [
-            {"name": "Southville", "latitude": 35, "longitude": -100},
-            {"name": "Northville", "latitude": 37, "longitude": -100},
-        ]
-        routes = [
+        self.routes = [
             straight_route(100, longitude=-100),
             straight_route(100, longitude=-101),
             straight_route(100, longitude=-102),
         ]
-        self.fake("planner.trip.find_place", side_effect=places)
-        self.fake("planner.trip.get_time_zone", return_value=self.zone)
-        self.fake("planner.trip.get_routes", return_value=routes)
-        self.fake("planner.trip.get_weather", side_effect=self.storm_on_first_route)
-        self.departure = datetime.now(self.zone) + timedelta(days=2)
+        self.fake("planner.trip.find_place", return_value=self.place)
+        self.get_routes = self.fake("planner.trip.get_routes", return_value=self.routes)
 
-    def fake(self, name, **options):
-        patcher = patch(name, **options)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def storm_on_first_route(self, places, first_hour, hours):
-        """Calm weather, except 40 mph wind on the first route in hour 2."""
-        self.first_hour = first_hour
-        calm = {"wind": 5, "rain": 0, "snow": 0}
-        storm = {"wind": 40, "rain": 0, "snow": 0}
-        weather = []
-        for place in places:
-            hourly = [calm] * hours
-            if place["longitude"] == -100:
-                hourly[2] = storm
-            weather.append(hourly)
-        return weather
-
-    def get(self, **changes):
-        query = {
+        departure = datetime.now(self.zone) + timedelta(days=2)
+        self.departure = departure.replace(hour=8, minute=0)
+        self.form = {
             "start": "Southville",
             "finish": "Northville",
-            "departure": f"{self.departure:%Y-%m-%d}T08:00",
+            "departure": f"{self.departure:%Y-%m-%dT%H:%M}",
             "load": "42000",
             "spacing": "50",
         }
-        return self.client.get("/api/plan/", {**query, **changes})
+        # 3 routes with 3 checkpoints each. Calm weather, except 40 mph wind at
+        # the end of the first route in hour 2.
+        self.weather = [make_hourly() for _ in range(9)]
+        self.weather[2]["wind_speed_10m"][2] = 40
+
+    def fake(self, name, **options):
+        patcher = patch(name, **options)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def get_weather_request(self, **changes):
+        """Step 1."""
+        response = self.client.get("/api/routes/", {**self.form, **changes})
+        return response.json()["weather_request"]
+
+    def post(self, body):
+        """Step 2."""
+        query = urlencode(self.form)
+        return self.client.post(f"/api/plan/?{query}", body, "application/json")
+
+    def plan(self, weather):
+        """Both steps, one after the other."""
+        weather_request = self.get_weather_request()
+        return self.post({"weather_request": weather_request, "weather": weather})
+
+    def test_step_1_asks_for_every_checkpoint_and_hour(self):
+        weather_request = self.get_weather_request()
+        first_hour = self.departure.astimezone(UTC)
+        last_hour = first_hour + timedelta(hours=49)
+
+        self.assertEqual(len(weather_request["latitude"].split(",")), 9)
+        self.assertEqual(weather_request["start_hour"], f"{first_hour:%Y-%m-%dT%H}:00")
+        self.assertEqual(weather_request["end_hour"], f"{last_hour:%Y-%m-%dT%H}:00")
+
+    def test_neighbours_share_a_forecast_on_a_very_long_trip(self):
+        with patch("planner.trip.MOST_WEATHER_PLACES", 5):
+            weather_request = self.get_weather_request()
+            # Places 0 to 4 stand for checkpoints 0-1, 2-3, 4-5, 6-7 and 8.
+            weather = [make_hourly() for _ in range(5)]
+            weather[1] = make_hourly(wind=30)
+            body = {"weather_request": weather_request, "weather": weather}
+            trip = self.post(body).json()
+
+        self.assertEqual(len(weather_request["latitude"].split(",")), 5)
+        self.assertIn("share one forecast", trip["notes"][0])
+        moderate = [route["level_miles"]["Moderate"] for route in trip["routes"]]
+        self.assertEqual(moderate, [0, 25, 25])
+
+    def test_changed_routes_are_an_error(self):
+        weather_request = self.get_weather_request()
+        moved = straight_route(100, longitude=-103)
+        self.get_routes.return_value = [*self.routes[:2], moved]
+
+        body = {"weather_request": weather_request, "weather": self.weather}
+        response = self.post(body)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("routes have changed", response.json()["error"])
+
+    def test_wrong_weather_is_a_clear_error(self):
+        bad_values = [None, "5", True, -1, 5000, float("nan"), float("inf"), [5]]
+        bad_places = [None, [], {}, {**make_hourly(), "rain": [0] * 49}]
+        for value in bad_values:
+            hourly = make_hourly()
+            hourly["snowfall"][7] = value
+            bad_places.append(hourly)
+        bad_weather = [[*self.weather[:8], place] for place in bad_places]
+        bad_weather += [None, "calm", self.weather[:8], [*self.weather, make_hourly()]]
+
+        for weather in bad_weather:
+            with self.subTest(weather=str(weather)[-60:]):
+                response = self.plan(weather)
+                self.assertIn(response.status_code, [400, 502])
+                self.assertIn("weather", response.json()["error"])
+
+    def test_gap_in_the_forecast_has_its_own_message(self):
+        self.weather[4]["rain"][7] = None
+
+        response = self.plan(self.weather)
+
+        self.assertIn("has a gap", response.json()["error"])
+
+    def test_wrong_body_is_a_clear_error(self):
+        too_large = " " * 2_500_001
+        for body in ["", "not json", "[]", "[" * 200_000, b"\xff", too_large]:
+            with self.subTest(body=body[:10]):
+                response = self.post(body)
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(response.json()["error"])
 
     def test_only_the_weather_at_the_arrival_hour_counts(self):
         # At 50 mph the truck is at mile 0, 50 and 100 in hour 0, 1 and 2.
-        trip = self.get().json()
+        trip = self.plan(self.weather).json()
         stormy = trip["routes"][2]
 
         risks = [point["risk"]["overall"] for point in stormy["checkpoints"]]
@@ -436,14 +517,12 @@ class PlanApiTests(SimpleTestCase):
         self.assertEqual(trip["routes"][0]["severe_miles"], 0)
 
     def test_departure_is_local_time_at_the_start(self):
-        trip = self.get().json()
+        trip = self.plan(self.weather).json()
 
         self.assertIn("8:00 AM M", trip["departure"])  # MST or MDT
-        self.assertEqual(self.first_hour.astimezone(self.zone).hour, 8)
-        self.assertEqual(self.first_hour.tzinfo, UTC)
 
     def test_slider_has_hours_0_to_48(self):
-        trip = self.get().json()
+        trip = self.plan(self.weather).json()
 
         self.assertEqual(len(trip["slider_times"]), 49)
         self.assertIn("8:00 AM M", trip["slider_times"][0])  # MST or MDT
@@ -451,10 +530,8 @@ class PlanApiTests(SimpleTestCase):
         self.assertEqual(len(trip["routes"][0]["checkpoints"][0]["heat"]), 49)
 
     def test_no_recommendation_when_every_route_is_blocked(self):
-        blocked = {"wind": 60, "rain": 0, "snow": 0}
-        weather = [[blocked] * 49] * 9  # 3 routes with 3 checkpoints each
-        with patch("planner.trip.get_weather", return_value=weather):
-            trip = self.get().json()
+        weather = [make_hourly(wind=60) for _ in range(9)]
+        trip = self.plan(weather).json()
 
         self.assertFalse(trip["can_travel"])
         self.assertIn("Do not drive", trip["recommendation"])
@@ -476,8 +553,6 @@ class PlanApiTests(SimpleTestCase):
         ]
         for change in bad_inputs:
             with self.subTest(change=change):
-                cache.clear()
-                with patch("planner.trip.find_place", return_value={}):
-                    response = self.get(**change)
+                response = self.client.get("/api/routes/", {**self.form, **change})
                 self.assertEqual(response.status_code, 400)
                 self.assertTrue(response.json()["error"])

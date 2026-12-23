@@ -9,39 +9,37 @@ import TripForm from "./TripForm.jsx";
 export default function App() {
   const [trip, setTrip] = useState(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState(""); // what we are waiting for, or empty
   const [selected, setSelected] = useState(0);
   const [hour, setHour] = useState(0);
 
   async function handleSubmit(form) {
-    setLoading(true);
     setError("");
     setTrip(null);
     try {
-      setTrip(await planTrip(form));
+      setTrip(await planTrip(form, setStep));
       setSelected(0);
       setHour(0);
     } catch (problem) {
       setError(problem.message);
     }
-    setLoading(false);
+    setStep("");
   }
 
   return (
     <div className="app">
       <aside className="panel">
         <h1>Weather-Aware Truck Routing</h1>
-        <TripForm loading={loading} onSubmit={handleSubmit} />
+        <TripForm loading={step !== ""} onSubmit={handleSubmit} />
 
         {error && (
           <p className="message bad" role="alert">
             {error}
           </p>
         )}
-        {loading && (
+        {step && (
           <p className="message" role="status">
-            Finding three routes and checking the weather along each one. A new trip
-            usually takes 5 to 20 seconds.
+            <strong>{step}</strong> A new trip usually takes 5 to 20 seconds.
           </p>
         )}
         {trip && <Results trip={trip} selected={selected} onSelect={setSelected} />}

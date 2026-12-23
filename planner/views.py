@@ -1,26 +1,67 @@
+import json
 from datetime import datetime
 
+from django.core.exceptions import RequestDataTooBig
 from django.http import JsonResponse
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from .errors import TripError
-from .trip import plan_trip
+from .trip import plan_trip, prepare_trip
 
 SPACINGS = ["10", "25", "50"]
 HEAVIEST_LOAD = 80_000  # pounds
 
 
 @require_GET
-def plan_api(request):
-    """GET /api/plan/?start=..&finish=..&departure=2026-12-24T08:00&load=..&spacing=25"""
+def routes_api(request):
+    """Step 1: GET /api/routes/ with the form. Says which weather we need.
+
+    Example: ?start=..&finish=..&departure=2026-12-24T08:00&load=..&spacing=25
+    """
     try:
-        trip = plan_trip(**read_request(request.GET))
+        trip, load = read_trip(request)
     except TripError as error:
         return JsonResponse({"error": str(error)}, status=error.status)
-    return JsonResponse(trip)
+    return JsonResponse({"weather_request": trip["weather_request"]})
 
 
-def read_request(query):
+@require_POST
+def plan_api(request):
+    """Step 2: POST /api/plan/ with the same form, and the weather in the body."""
+    try:
+        trip, load = read_trip(request)
+        body = read_body(request)
+        # If the routes are not the same as in step 1, the weather is for other places.
+        if body.get("weather_request") != trip["weather_request"]:
+            raise TripError("The routes have changed. Please search again.")
+        plan = plan_trip(trip, body.get("weather"), load)
+    except TripError as error:
+        return JsonResponse({"error": str(error)}, status=error.status)
+    return JsonResponse(plan)
+
+
+def read_trip(request):
+    """Both steps start the same way. The second time, the routes are remembered."""
+    form = read_form(request.GET)
+    load = form.pop("load")
+    return prepare_trip(**form), load
+
+
+def read_body(request):
+    """Return the JSON the browser sent."""
+    try:
+        body = json.loads(request.body)
+    except RequestDataTooBig as error:
+        raise TripError("The weather data is too large.") from error
+    except (ValueError, RecursionError) as error:
+        raise TripError("The weather data could not be read.") from error
+
+    if not isinstance(body, dict):
+        raise TripError("The weather data could not be read.")
+    return body
+
+
+def read_form(query):
     """Check what the user typed and return it in the right types."""
     start = query.get("start", "").strip()
     finish = query.get("finish", "").strip()

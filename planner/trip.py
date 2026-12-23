@@ -1,4 +1,8 @@
-"""Plan a whole trip: places, routes, weather, risk and recommendation."""
+"""Plan a whole trip in two steps, because the browser gets the weather.
+
+1. prepare_trip: places, routes and checkpoints, and which weather we need.
+2. plan_trip: the weather is here, so rate the risk and recommend a route.
+"""
 
 from datetime import UTC, datetime, timedelta
 from math import ceil
@@ -9,14 +13,15 @@ from .geocoding import find_place
 from .recommend import explain, rank_routes, summarize_risk
 from .risk import LEVEL_NAMES, heat_value, rate_weather, wind_level
 from .routing import ROUTES_WANTED, get_routes
-from .weather import check_forecast_reaches, get_time_zone, get_weather
+from .time_zone import get_time_zone
+from .weather import check_forecast_reaches, make_weather_request, read_weather
 
 SLIDER_HOURS = 48
 MOST_WEATHER_PLACES = 500  # Open-Meteo allows 600 places per minute
 MOST_LINE_POINTS = 2000  # enough for a smooth line on the map
 
 
-def plan_trip(start, finish, departure, load, spacing):
+def prepare_trip(start, finish, departure, spacing):
     """The departure is the clock time at the start place, without a time zone."""
     start, finish = find_place(start), find_place(finish)
     zone = get_time_zone(start)
@@ -31,23 +36,50 @@ def plan_trip(start, finish, departure, load, spacing):
         routes.append(route)
         checkpoints += route["checkpoints"]
 
-    share = add_weather(checkpoints, first_hour)
-    for checkpoint in checkpoints:
-        add_risk(checkpoint, first_hour, load)
+    hours = count_weather_hours(checkpoints, first_hour)
+    # A very long trip has more checkpoints than the free weather service allows.
+    # Then two (or more) neighbours share one forecast.
+    share = ceil(len(checkpoints) / MOST_WEATHER_PLACES)
+    weather_places = checkpoints[::share]
 
-    for route in routes:
-        route.update(summarize_risk(route["checkpoints"]))
-    ranked = rank_routes(routes)
-
-    slider_times = [first_hour + timedelta(hours=h) for h in range(SLIDER_HOURS + 1)]
     return {
         "start": start,
         "finish": finish,
-        "departure": show_time(departure, zone),
+        "zone": zone,
+        "departure": departure,
+        "first_hour": first_hour,
+        "routes": routes,
+        "checkpoints": checkpoints,
+        "hours": hours,
+        "share": share,
+        "place_count": len(weather_places),
+        "notes": make_notes(routes, share, spacing),
+        "weather_request": make_weather_request(weather_places, first_hour, hours),
+    }
+
+
+def plan_trip(trip, weather_answers, load):
+    """Add the weather to a prepared trip, rate the risk and rank the routes."""
+    zone, first_hour = trip["zone"], trip["first_hour"]
+    weather = read_weather(weather_answers, trip["place_count"], trip["hours"])
+
+    for index, checkpoint in enumerate(trip["checkpoints"]):
+        hourly_weather = weather[index // trip["share"]]
+        add_risk(checkpoint, hourly_weather, first_hour, load)
+
+    for route in trip["routes"]:
+        route.update(summarize_risk(route["checkpoints"]))
+    ranked = rank_routes(trip["routes"])
+
+    slider_times = [first_hour + timedelta(hours=h) for h in range(SLIDER_HOURS + 1)]
+    return {
+        "start": trip["start"],
+        "finish": trip["finish"],
+        "departure": show_time(trip["departure"], zone),
         "time_zone": str(zone),
         "can_travel": ranked[0]["no_travel_miles"] == 0,
         "recommendation": explain(ranked),
-        "notes": make_notes(ranked, share, spacing),
+        "notes": trip["notes"],
         "slider_times": [show_time(moment, zone) for moment in slider_times],
         "routes": [show_route(route, zone) for route in ranked],
     }
@@ -71,27 +103,16 @@ def make_route(points, spacing, departure):
     }
 
 
-def add_weather(checkpoints, first_hour):
-    """Give every checkpoint its hourly weather, with one request for all.
-
-    A very long trip has more checkpoints than the free weather service allows.
-    Then two (or more) neighbours share one forecast. Returns how many share.
-    """
+def count_weather_hours(checkpoints, first_hour):
+    """Return how many hours we need: the whole trip and the whole slider."""
     last_eta = max(checkpoint["eta"] for checkpoint in checkpoints)
     trip_hours = hours_between(first_hour, last_eta)
     check_forecast_reaches(first_hour + timedelta(hours=trip_hours + 1))
-    hours = max(trip_hours, SLIDER_HOURS) + 1
-
-    share = ceil(len(checkpoints) / MOST_WEATHER_PLACES)
-    weather = get_weather(checkpoints[::share], first_hour, hours)
-    for index, checkpoint in enumerate(checkpoints):
-        checkpoint["hourly_weather"] = weather[index // share]
-    return share
+    return max(trip_hours, SLIDER_HOURS) + 1
 
 
-def add_risk(checkpoint, first_hour, load):
+def add_risk(checkpoint, hourly_weather, first_hour, load):
     """Rate the weather at the hour the truck arrives, and all slider hours."""
-    hourly_weather = checkpoint.pop("hourly_weather")
     arrival_hour = hours_between(first_hour, checkpoint["eta"])
 
     checkpoint["weather"] = hourly_weather[arrival_hour]
