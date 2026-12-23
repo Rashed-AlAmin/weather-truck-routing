@@ -1,0 +1,8 @@
+from django.urls import path
+
+from planner.views import plan_api
+
+# The React page itself is served at "/" by WhiteNoise (see settings.py).
+urlpatterns = [
+    path("api/plan/", plan_api, name="plan-api"),
+]

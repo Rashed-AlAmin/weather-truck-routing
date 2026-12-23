@@ -1,0 +1,64 @@
+from datetime import datetime
+
+from django.http import JsonResponse
+from django.views.decorators.http import require_GET
+
+from .errors import TripError
+from .trip import plan_trip
+
+SPACINGS = ["10", "25", "50"]
+HEAVIEST_LOAD = 80_000  # pounds
+
+
+@require_GET
+def plan_api(request):
+    """GET /api/plan/?start=..&finish=..&departure=2026-12-24T08:00&load=..&spacing=25"""
+    try:
+        trip = plan_trip(**read_request(request.GET))
+    except TripError as error:
+        return JsonResponse({"error": str(error)}, status=error.status)
+    return JsonResponse(trip)
+
+
+def read_request(query):
+    """Check what the user typed and return it in the right types."""
+    start = query.get("start", "").strip()
+    finish = query.get("finish", "").strip()
+    if not start or not finish:
+        raise TripError("Please give both a start and a finish location.")
+    if start.lower() == finish.lower():
+        raise TripError("The start and the finish are the same place.")
+
+    if query.get("spacing") not in SPACINGS:
+        raise TripError("Checkpoint spacing must be 10, 25 or 50 miles.")
+
+    return {
+        "start": start,
+        "finish": finish,
+        "departure": read_departure(query.get("departure", "")),
+        "load": read_load(query.get("load", "")),
+        "spacing": int(query["spacing"]),
+    }
+
+
+def read_departure(text):
+    try:
+        departure = datetime.strptime(text, "%Y-%m-%dT%H:%M")
+    except ValueError as error:
+        raise TripError("Please give a departure date and time.") from error
+
+    this_year = datetime.now().year
+    if departure.year not in [this_year, this_year + 1]:
+        raise TripError("The departure must be within the next two weeks.")
+    return departure
+
+
+def read_load(text):
+    try:
+        load = float(text)
+    except ValueError as error:
+        raise TripError("Please give the load weight as a number.") from error
+
+    if not 0 <= load <= HEAVIEST_LOAD:
+        raise TripError(f"The load must be between 0 and {HEAVIEST_LOAD:,} lb.")
+    return load
