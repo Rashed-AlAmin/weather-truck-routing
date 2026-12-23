@@ -89,7 +89,8 @@ def read_departure(text):
         raise TripError("Please give a departure date and time.") from error
 
     this_year = datetime.now().year
-    if departure.year not in [this_year, this_year + 1]:
+    # Around New Year, the server and the start place can be in different years.
+    if not this_year - 1 <= departure.year <= this_year + 1:
         raise TripError("The departure must be within the next two weeks.")
     return departure
 

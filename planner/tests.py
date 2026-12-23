@@ -24,13 +24,13 @@ from .risk import (
     wind_level,
 )
 from .routing import (
-    METERS_PER_MILE,
     cut_out_and_back,
     find_routes,
     get_routes,
     read_route,
 )
 from .time_zone import get_time_zone
+from .views import read_departure
 from .weather import (
     WEATHER_FIELDS,
     check_forecast_reaches,
@@ -295,7 +295,7 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(steps, road + rest)
 
     def test_reads_an_osrm_route_without_its_detour(self):
-        mile = METERS_PER_MILE
+        mile = 1609.344
         # One mile to the junction, two to the side point, two back, three on.
         osrm_route = {
             "geometry": {
@@ -556,3 +556,12 @@ class PlanApiTests(SimpleTestCase):
                 response = self.client.get("/api/routes/", {**self.form, **change})
                 self.assertEqual(response.status_code, 400)
                 self.assertTrue(response.json()["error"])
+
+
+class NewYearTests(SimpleTestCase):
+    def test_last_evening_of_the_year_is_accepted_when_the_server_is_in_the_next_year(self):
+        with patch("planner.views.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2027, 1, 1, 5)
+            departure = read_departure("2026-12-31T22:00")
+
+        self.assertEqual(departure, datetime(2026, 12, 31, 22))
