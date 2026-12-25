@@ -45,8 +45,10 @@ The page makes three requests:
 The steps:
 
 1. **Read the form** (`views.py`). Wrong input gets a clear error message.
-2. **Find the places** (`geocoding.py`) on OpenStreetMap, and the
-   time zone of the start (`time_zone.py`) with a small offline package.
+2. **Find the places** (`geocoding.py`). "City, ST" is looked up in our own list of
+   US towns (`towns.py`). Anything else, like a street address, is searched on
+   OpenStreetMap. The time zone of the start (`time_zone.py`) comes from a small
+   offline package.
 3. **Get three routes** (`routing.py`). We ask OSRM for alternatives. It often
    gives only one or two, so we then ask for routes through a point to the left or
    right of the middle of the trip. We drop routes that are copies or far too slow.
@@ -61,7 +63,7 @@ The steps:
 `trip.py` runs these steps in order: `prepare_trip`, then `plan_trip`.
 
 While the user types a town, `TownInput.jsx` asks `GET /api/towns/` for suggestions
-(`towns.py`). They come from a list of US towns in the project, biggest cities first.
+from the same list, biggest cities first.
 
 In `frontend/src`, `App.jsx` holds the state, `RouteMap.jsx` draws the map, and
 `heatmap.js` draws the colored band. The server sends all 49 hours at once, so
@@ -89,6 +91,9 @@ snow at No Travel, because the task says "more than".
   laptop. Online every trip failed, because the free weather limit counts per
   internet address and a free host shares its address with other apps. Now every
   visitor uses their own limit.
+- **Towns do not need the internet.** OpenStreetMap's free place search stopped
+  answering my free host, which shares its address with other apps. Towns now come from
+  a file in the project. A street address can still fail online, with a clear message.
 - **Django checks the weather it gets back.** The places, the number of hours and the
   numbers must fit the routes. A visitor could still send false weather, but only
   their own result would be wrong, because nothing is saved.
@@ -144,5 +149,5 @@ Keep one worker, so the one-request-per-second rule holds for all visitors.
 
 - Routes: [OSRM](https://project-osrm.org) public server
 - Weather: [Open-Meteo](https://open-meteo.com), CC BY 4.0, free for non-commercial use
-- Town suggestions: US Census Bureau, 2024 Gazetteer (public domain)
+- Town names and positions: US Census Bureau, 2024 Gazetteer (public domain)
 - Map and place search: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors

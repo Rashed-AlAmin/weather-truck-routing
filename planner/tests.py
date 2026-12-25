@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from .checkpoints import make_checkpoints
-from .errors import TripError
+from .errors import ServiceError, TripError
 from .geocoding import find_place
 from .recommend import explain, rank_routes, summarize_risk
 from .risk import (
@@ -188,6 +188,21 @@ class PlaceTests(SimpleTestCase):
     def test_place_in_another_country_is_an_error(self):
         with self.assertRaises(TripError):
             self.find("ca")
+
+    def test_town_is_found_without_the_internet(self):
+        with patch("planner.geocoding.get_json") as get_json:
+            place = find_place("saint louis,mo")
+
+        get_json.assert_not_called()
+        self.assertEqual(place["name"], "St. Louis, MO")
+        self.assertAlmostEqual(place["latitude"], 38.6, delta=0.1)
+        self.assertAlmostEqual(place["longitude"], -90.2, delta=0.1)
+
+    def test_message_when_the_place_search_is_down(self):
+        cache.clear()
+        with patch("planner.geocoding.get_json", side_effect=ServiceError("Down")):
+            with self.assertRaisesMessage(ServiceError, "use a town and state"):
+                find_place("1 Main Street, Denver")
 
 
     def test_time_zone(self):

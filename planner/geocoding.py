@@ -6,12 +6,18 @@ from django.core.cache import cache
 
 from .errors import ServiceError, TripError
 from .map_requests import get_json
+from .towns import find_town
 
 SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 
 
 def find_place(text):
     """Return the name, latitude and longitude of a place such as "Denver, CO"."""
+    return find_town(text) or find_online(text)
+
+
+def find_online(text):
+    """Ask OpenStreetMap about anything else, such as a full street address."""
     cache_key = "place:" + quote(text.lower())
     place = cache.get(cache_key)
 
@@ -24,7 +30,13 @@ def find_place(text):
 
 def search_openstreetmap(text):
     params = {"q": text, "addressdetails": 1, "format": "jsonv2", "limit": 1}
-    results = get_json("places", SEARCH_URL, params)
+    try:
+        results = get_json("places", SEARCH_URL, params)
+    except ServiceError as error:
+        raise ServiceError(
+            f'Could not search for "{text}" right now. '
+            'Please use a town and state, such as "Denver, CO".'
+        ) from error
 
     if not isinstance(results, list):
         raise ServiceError("The place search did not work. Please try again.")
