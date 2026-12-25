@@ -198,6 +198,25 @@ class PlaceTests(SimpleTestCase):
         self.assertEqual(str(get_time_zone(phoenix)), "America/Phoenix")
 
 
+class TownSuggestionTests(SimpleTestCase):
+    def suggest(self, text):
+        return self.client.get("/api/towns/", {"q": text}).json()["towns"]
+
+    def test_bigger_cities_come_first(self):
+        self.assertEqual(self.suggest("san f")[0], "San Francisco, CA")
+        self.assertEqual(self.suggest("chi")[0], "Chicago, IL")
+
+    def test_spelling_does_not_have_to_match(self):
+        self.assertEqual(self.suggest("Saint Lou")[0], "St. Louis, MO")
+
+    def test_state_makes_the_list_shorter(self):
+        self.assertEqual(self.suggest("denver, c"), ["Denver, CO"])
+
+    def test_one_letter_or_an_unknown_town_gives_nothing(self):
+        self.assertEqual(self.suggest("s"), [])
+        self.assertEqual(self.suggest("xyzxyz"), [])
+
+
 class WeatherTests(SimpleTestCase):
     def test_rain_and_snow_are_read_from_the_end_of_the_hour(self):
         hours = read_hours(

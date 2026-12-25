@@ -6,10 +6,17 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from .errors import TripError
+from .towns import suggest_towns
 from .trip import plan_trip, prepare_trip
 
 SPACINGS = ["10", "25", "50"]
 HEAVIEST_LOAD = 80_000  # pounds
+
+
+@require_GET
+def towns_api(request):
+    """GET /api/towns/?q=san f  Suggestions for the Start and Finish boxes."""
+    return JsonResponse({"towns": suggest_towns(request.GET.get("q", ""))})
 
 
 @require_GET

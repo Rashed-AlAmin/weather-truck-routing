@@ -60,6 +60,9 @@ The steps:
 
 `trip.py` runs these steps in order: `prepare_trip`, then `plan_trip`.
 
+While the user types a town, `TownInput.jsx` asks `GET /api/towns/` for suggestions
+(`towns.py`). They come from a list of US towns in the project, biggest cities first.
+
 In `frontend/src`, `App.jsx` holds the state, `RouteMap.jsx` draws the map, and
 `heatmap.js` draws the colored band. The server sends all 49 hours at once, so
 moving the slider only changes colors. It makes no new requests.
@@ -141,4 +144,5 @@ Keep one worker, so the one-request-per-second rule holds for all visitors.
 
 - Routes: [OSRM](https://project-osrm.org) public server
 - Weather: [Open-Meteo](https://open-meteo.com), CC BY 4.0, free for non-commercial use
+- Town suggestions: US Census Bureau, 2024 Gazetteer (public domain)
 - Map and place search: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors

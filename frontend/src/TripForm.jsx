@@ -1,19 +1,16 @@
+import TownInput from "./TownInput.jsx";
+
 export default function TripForm({ loading, onSubmit }) {
   function handleSubmit(event) {
     event.preventDefault();
+    document.activeElement.blur(); // closes the suggestions and the phone keyboard
     onSubmit(Object.fromEntries(new FormData(event.target)));
   }
 
   return (
     <form className="trip-form" onSubmit={handleSubmit}>
-      <label>
-        Start
-        <input name="start" defaultValue="Denver, CO" required />
-      </label>
-      <label>
-        Finish
-        <input name="finish" defaultValue="Salt Lake City, UT" required />
-      </label>
+      <TownInput name="start" label="Start" defaultValue="Denver, CO" />
+      <TownInput name="finish" label="Finish" defaultValue="Salt Lake City, UT" />
       <label className="wide">
         Departure (local time at the start)
         <input

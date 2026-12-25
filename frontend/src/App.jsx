@@ -28,7 +28,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className="panel">
+      <header className="panel">
         <h1>Weather-Aware Truck Routing</h1>
         <TripForm loading={step !== ""} onSubmit={handleSubmit} />
 
@@ -42,8 +42,8 @@ export default function App() {
             <strong>{step}</strong> A new trip usually takes 5 to 20 seconds.
           </p>
         )}
-        {trip && <Results trip={trip} selected={selected} onSelect={setSelected} />}
-      </aside>
+        {trip && <Recommendation trip={trip} />}
+      </header>
 
       <main className="map-area">
         <RouteMap trip={trip} hour={hour} selected={selected} onSelect={setSelected} />
@@ -54,13 +54,15 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {trip && <Routes trip={trip} selected={selected} onSelect={setSelected} />}
     </div>
   );
 }
 
-function Results({ trip, selected, onSelect }) {
+function Recommendation({ trip }) {
   return (
-    <section aria-label="Results">
+    <>
       <p className={trip.can_travel ? "message good" : "message bad"} role="status">
         {trip.recommendation}
       </p>
@@ -69,6 +71,13 @@ function Results({ trip, selected, onSelect }) {
           {note}
         </p>
       ))}
+    </>
+  );
+}
+
+function Routes({ trip, selected, onSelect }) {
+  return (
+    <section className="panel routes" aria-label="Routes">
       {trip.routes.map((route, index) => (
         <RouteCard
           key={index}

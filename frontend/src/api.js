@@ -17,6 +17,16 @@ export async function planTrip(form, onStep) {
   });
 }
 
+// Towns that start with this text. The form also works without suggestions.
+export async function fetchTowns(text) {
+  try {
+    const { towns } = await askServer("/api/towns/?q=" + encodeURIComponent(text));
+    return towns;
+  } catch {
+    return [];
+  }
+}
+
 // Ask our Django server.
 async function askServer(url, options) {
   let response;
