@@ -11,10 +11,13 @@ export default function HourSlider({ trip, hour, onChange }) {
   useEffect(() => {
     if (!playing) return;
     let frame;
-    let lastTime = performance.now();
+    let lastTime = null;
 
     function step(time) {
-      const hoursPassed = ((time - lastTime) / 1000) * HOURS_PER_SECOND;
+      // The first frame only starts the clock, so we never go below hour 0.
+      const hoursPassed = lastTime
+        ? ((time - lastTime) / 1000) * HOURS_PER_SECOND
+        : 0;
       lastTime = time;
       onChange((current) => (current + hoursPassed) % LAST_HOUR);
       frame = requestAnimationFrame(step);
