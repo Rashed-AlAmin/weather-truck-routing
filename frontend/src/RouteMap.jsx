@@ -3,6 +3,9 @@ import L from "leaflet";
 import { RISK_COLORS, ROUTE_STYLES } from "./colors.js";
 import { colorHeatmap, drawHeatmap } from "./heatmap.js";
 
+// How far along each route its label is, so labels do not cover each other.
+const LABEL_PLACES = [0.5, 0.7, 0.3];
+
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const CREDITS =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' +
@@ -70,7 +73,7 @@ function drawRoute(route, index, isSelected, onSelect, layer) {
     .addTo(layer);
 
   L.tooltip({ permanent: true, direction: "top", className: "route-label" })
-    .setLatLng(points[Math.floor(points.length / 2)])
+    .setLatLng(points[Math.floor(points.length * LABEL_PLACES[index])])
     .setContent(`Route ${index + 1}`)
     .addTo(layer);
 
