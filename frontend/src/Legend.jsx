@@ -9,9 +9,6 @@ export default function Legend() {
           {name}
         </span>
       ))}
-      <span className="muted">
-        Dots: risk when the truck arrives. Wide band: risk at the slider hour.
-      </span>
     </div>
   );
 }

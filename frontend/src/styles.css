@@ -197,6 +197,16 @@ h1 {
   border-top: 1px solid #d1d5db;
 }
 
+.map-controls h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.map-controls p {
+  margin: 2px 0 10px;
+  font-size: 14px;
+}
+
 .slider {
   display: flex;
   align-items: center;

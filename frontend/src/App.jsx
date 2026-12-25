@@ -49,6 +49,12 @@ export default function App() {
         <RouteMap trip={trip} hour={hour} selected={selected} onSelect={setSelected} />
         {trip && (
           <div className="map-controls">
+            <h2>Weather on all routes, 48 hours from departure</h2>
+            <p>
+              Press Play or drag the slider: the <strong>wide color band</strong> shows
+              the risk at that hour. The <strong>dots</strong> show the risk when the
+              truck gets there, so they do not change.
+            </p>
             <HourSlider trip={trip} hour={hour} onChange={setHour} />
             <Legend />
           </div>
